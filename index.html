@@ -131,6 +131,13 @@ summary{cursor:pointer;font-weight:700;min-height:32px}
 details ul{margin:8px 0 0;padding-left:1.2em;color:var(--muted)}
 #evFig{min-height:240px;margin:8px 0 12px}
 @media(max-width:600px){.sets li .why{padding-left:0}}
+.cmpball{display:grid;gap:6px;margin-bottom:10px}
+.cmpball .ball{--s:38px}
+.reasons{margin:0;padding-left:1.2em;display:grid;gap:8px}
+.reasons li{max-width:62ch}
+tr.use td{font-weight:700}
+tr.nextpick td:first-child::after{content:" ← 下一期";color:var(--red);font-weight:700}
+@media(max-width:600px){.cmpball .ball{--s:34px}}
 footer{border-top:1px solid var(--line);padding-block:20px 40px;color:var(--muted);font-size:14px}
 @media(max-width:860px){.top,.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.grid{gap:3px}.cell small{display:none}form.add .nums{grid-template-columns:repeat(6,minmax(0,1fr))}form.add .nums input.z2{grid-column:span 2}.sets .ball{--s:28px;font-size:13px}.sets li{gap:6px}.sets li span.k{width:auto}}
@@ -176,6 +183,28 @@ footer{border-top:1px solid var(--line);padding-block:20px 40px;color:var(--mute
     <strong>第二區 1–8</strong>
     <div class="grid z2" id="grid2"></div>
     <p class="note" id="gridNote">顏色越深分數越高；圈起來的是第 1 組號碼。</p>
+  </div>
+</section>
+
+<section aria-labelledby="revTitle">
+  <div class="row" style="justify-content:space-between;align-items:start">
+    <div><h2 id="revTitle">開獎檢討</h2><p class="lead">每期開獎後，把開獎前的預測和實際號碼對照，找出沒中的可能原因，並依結果修正下一期的策略。</p></div>
+    <label for="revSel" style="display:flex;align-items:center;gap:8px">期別 <select id="revSel"></select></label>
+  </div>
+  <div class="two">
+    <div>
+      <div class="cmpball"><span class="note" id="revPredLab">開獎前預測</span><div class="balls" id="revPred"></div></div>
+      <div class="cmpball"><span class="note">實際開出</span><div class="balls" id="revAct"></div></div>
+      <p id="revHit" style="font-size:18px;margin:12px 0 4px"></p>
+      <h3 style="margin:16px 0 6px">沒中的可能原因</h3>
+      <ul class="reasons" id="revWhy"></ul>
+    </div>
+    <div>
+      <h3 style="margin:0 0 6px">修正：各策略分數</h3>
+      <div class="scroll"><table id="revTable"><thead><tr><th>策略</th><th class="n">本期命中</th><th class="n">開獎前</th><th class="n">開獎後</th></tr></thead><tbody></tbody></table></div>
+      <p id="revFix" style="margin:10px 0 6px"></p>
+      <div id="revNext"></div>
+    </div>
   </div>
 </section>
 
@@ -331,8 +360,9 @@ function picksAll(hist) {
   const F1 = feats(hist, N1, "zone1"), F2 = feats(hist, N2, "zone2"), out = {};
   for (const [name, w] of Object.entries(STRATS)) {
     const s1 = combine(F1, w, N1, "zone1"), s2 = combine(F2, w, N2, "zone2");
-    out[name] = {z1: rank(s1, N1).slice(0, PICK).sort((a, b) => a - b), z2: rank(s2, N2)[0]};
+    out[name] = {z1: rank(s1, N1).slice(0, PICK).sort((a, b) => a - b), z2: rank(s2, N2)[0], s1};
   }
+  Object.defineProperty(out, "F1", {value: F1, enumerable: false});
   return out;
 }
 const hitOf = (p, d) => [p.z1.filter(x => d.zone1.includes(x)).length, +(p.z2 === d.zone2)];
@@ -352,17 +382,64 @@ function validate(year, decay = 0.9) {
   for (const k in STRATS) cumSel[k] = [];
   for (const t of idx) {
     const d = draws[t], all = picksAll(draws.slice(0, t)), use = best(), p = all[use];
-    const [h1, h2] = hitOf(p, d);
+    const [h1, h2] = hitOf(p, d), before = {...perf}, hits = {};
     c1 += h1; c2 += h2; cumAuto.push(c1 / (rows.length + 1));
     for (const [k, q] of Object.entries(all)) {
-      const [a, b] = hitOf(q, d); tot[k][0] += a; tot[k][1] += b; perf[k] = perf[k] * decay + a + b * 0.5;
+      const [a, b] = hitOf(q, d); tot[k][0] += a; tot[k][1] += b; perf[k] = perf[k] * decay + a + b * 0.5; hits[k] = [a, b];
       cumSel[k].push(tot[k][0] / (rows.length + 1));
     }
-    rows.push({d, use, p, h1, h2, prize: PRIZES[h1 + "," + h2] || ""});
+    const ord = rank(p.s1, N1), F = all.F1;
+    const info = d.zone1.map(x => ({n: x, rank: ord.indexOf(x) + 1, gap: F.raw.gap[x], recent: F.raw.recent[x], cold: F["遺漏回補"][x], hot: F["近50期頻率"][x]}));
+    rows.push({d, use, p, h1, h2, prize: PRIZES[h1 + "," + h2] || "", before, after: {...perf}, hits, next: best(), info, prev: t ? draws[t - 1] : null});
   }
   const n = rows.length;
   return {year, rows, n, avg1: n ? c1 / n : 0, rate2: n ? c2 / n : 0, cumAuto, cumSel, next: best(),
           cmp: Object.entries(tot).map(([k, v]) => ({k, a1: n ? v[0] / n : 0, r2: n ? v[1] / n : 0}))};
+}
+
+/* ---------- 開獎檢討 ---------- */
+const PREF = {"熱號（全期頻率）": "歷史上常開的號碼", "熱號（近50期）": "最近常開的號碼", "指數加權熱度": "最近常開的號碼",
+  "冷號回補": "很久沒開的號碼", "共現": "常和上一期號碼一起開的號碼", "綜合（熱+冷+共現）": "熱號、冷號混合"};
+const pAtLeast = k => { let s = 0; for (let j = k; j <= 6; j++) s += comb(6, j) * comb(32, 6 - j) / comb(38, 6); return s; };
+let revPeriod = null;
+function renderReview() {
+  const rows = V.rows;
+  if (!rows.length) { $("revTitle").textContent = "開獎檢討"; $("revWhy").innerHTML = "<li>這一年還沒有開獎資料。</li>"; return; }
+  if (!rows.some(r => r.d.period === revPeriod)) revPeriod = rows[rows.length - 1].d.period;
+  $("revSel").innerHTML = [...rows].reverse().map(r => `<option value="${r.d.period}" ${r.d.period === revPeriod ? "selected" : ""}>${r.d.period}（${r.d.date.slice(5).replace("-", "/")}）</option>`).join("");
+  const i = rows.findIndex(r => r.d.period === revPeriod), r = rows[i], d = r.d, isLast = i === rows.length - 1;
+  $("revTitle").textContent = `第 ${d.period} 期開獎檢討：中 ${r.h1} 碼${r.h2 ? "＋第二區" : ""}${r.prize ? `（${r.prize}）` : ""}`;
+  $("revPredLab").textContent = `開獎前預測（策略：${r.use}）`;
+  $("revPred").innerHTML = r.p.z1.map(n => ball(n, d.zone1.includes(n) ? "" : "off")).join("") + `<span class="plus">＋</span>` + ball(r.p.z2, r.p.z2 === d.zone2 ? "b" : "off");
+  $("revAct").innerHTML = d.zone1.map(n => ball(n)).join("") + `<span class="plus">＋</span>` + ball(d.zone2, "b");
+  const p = pAtLeast(r.h1);
+  $("revHit").innerHTML = `中 <b>${r.h1}</b> 碼${r.h2 ? "，第二區也中" : "，第二區沒中"}。隨機選號平均每期中 0.95 碼，中 ${r.h1} 碼以上的機率約 ${(p * 100).toFixed(1)}%。`;
+  // 原因
+  const hot = r.info.filter(x => x.hot >= 1 && x.hot >= x.cold), cold = r.info.filter(x => x.cold >= 1 && x.cold > x.hot), norm = 6 - hot.length - cold.length;
+  const avgRank = r.info.reduce((a, x) => a + x.rank, 0) / 6;
+  const rep = r.prev ? d.zone1.filter(x => r.prev.zone1.includes(x)) : [];
+  let cons = 0; for (let j = 0; j < 5; j++) if (d.zone1[j + 1] - d.zone1[j] === 1) cons++;
+  const best = Object.entries(r.hits).sort((a, b) => b[1][0] - a[1][0] || b[1][1] - a[1][1])[0];
+  const why = [];
+  why.push(`<b>隨機波動是最主要的原因。</b>${r.h1 <= 1 ? `中 0～1 碼是最常見的結果（約 ${((1 - pAtLeast(2)) * 100).toFixed(0)}% 的期數如此）。` : "這期命中數高於平均，但同樣在隨機範圍內。"}威力彩每期獨立開獎，過去的號碼不會影響下一期。`);
+  const wantHot = /熱|加權/.test(r.use), wantCold = /冷/.test(r.use);
+  why.push(`<b>號碼型態：</b>本期開出熱號 ${hot.length} 個${hot.length ? `（${hot.map(x => pad(x.n)).join("、")}）` : ""}、冷號 ${cold.length} 個${cold.length ? `（${cold.map(x => `${pad(x.n)} 遺漏 ${x.gap} 期`).join("、")}）` : ""}、一般號 ${norm} 個。本期策略偏好${PREF[r.use]}${(wantHot && hot.length < 2) || (wantCold && cold.length < 2) ? "，但開出的號碼不是這種型態，這是這次沒中的直接原因。" : "。"}`);
+  why.push(`<b>分數排名：</b>開出的 6 個號碼在本期分數排名分別是第 ${r.info.map(x => x.rank).join("、")} 名，平均第 ${avgRank.toFixed(1)} 名（完全隨機約第 19.5 名）。${avgRank < 15 ? "分數稍微抓到方向。" : avgRank > 24 ? "開出的多是分數偏低的號碼，策略方向相反。" : "分數和開獎結果幾乎無關。"}`);
+  if (rep.length || cons) why.push(`<b>特殊組合：</b>${rep.length ? `有 ${rep.length} 個號碼（${rep.map(pad).join("、")}）和上一期重複。` : ""}${cons ? `出現 ${cons} 組連號。` : ""}這類組合多數策略不會優先挑選。`);
+  why.push(`<b>本期最佳策略：</b>「${best[0]}」中 ${best[1][0]} 碼${best[0] === r.use ? "，正好是本期採用的策略。" : `，本期採用的「${r.use}」中 ${r.h1} 碼。`}`);
+  $("revWhy").innerHTML = why.map(t => `<li>${t}</li>`).join("");
+  // 修正
+  $("revTable").tBodies[0].innerHTML = Object.keys(STRATS).sort((a, b) => r.after[b] - r.after[a]).map(k =>
+    `<tr class="${k === r.use ? "use" : ""} ${k === r.next ? "nextpick" : ""}"><td>${k}${k === r.use ? "（本期）" : ""}</td><td class="n">${r.hits[k][0]}+${r.hits[k][1]}</td><td class="n">${r.before[k].toFixed(2)}</td><td class="n">${r.after[k].toFixed(2)}</td></tr>`).join("");
+  $("revFix").innerHTML = `開獎後每個策略的分數先打 9 折，再加上本期命中數（第二區算半碼），所以越近期的表現影響越大。${r.next === r.use ? `「${r.use}」仍是分數最高的策略，下一期<b>維持</b>使用。` : `下一期由「${r.use}」<b>改用</b>「${r.next}」。`}`;
+  if (isLast && Math.floor(draws[draws.length - 1].period / 1000) === V.year) {
+    const nx = nextDraw(d);
+    $("revNext").innerHTML = `<div class="cmpball" style="margin-top:8px"><span class="note">修正後的新預測：第 ${nx.period} 期（${nx.date.getMonth() + 1}/${nx.date.getDate()} 週${WD[nx.date.getDay()]}）</span><div class="balls">${P.sets[0][0].map(n => ball(n)).join("")}<span class="plus">＋</span>${ball(P.sets[0][1], "b")}</div></div>` +
+      (S.strategy !== AUTO ? `<p class="note">目前上方手動指定「${S.strategy}」；把策略改回「${AUTO}」就會使用修正後的「${r.next}」。</p>` : "");
+  } else {
+    const nr = rows[i + 1];
+    $("revNext").innerHTML = nr ? `<p class="note">下一期（第 ${nr.d.period} 期）用「${nr.use}」預測，中 ${nr.h1} 碼。</p>` : "";
+  }
 }
 
 /* ---------- 下一期預測 ---------- */
@@ -445,7 +522,7 @@ function render() {
   $("nextBalls").innerHTML = P.sets[0][0].map((n, i) => ball(n, "", i)).join("") + `<span class="plus">＋</span>` + ball(P.sets[0][1], "b", 6);
   $("stratNote").textContent = S.strategy === AUTO ? `依今年逐期驗證的表現，目前採用「${name}」。` : `手動指定「${name}」。`;
   $("sets").innerHTML = P.sets.map((s, i) => `<li><span class="k">第${i + 1}組</span><span class="balls">${s[0].map(n => ball(n)).join("")}<span class="plus">＋</span>${ball(s[1], "b")}</span></li>`).join("");
-  renderGrid(); renderVal(); renderChi(); renderMine(); renderHist(); renderAnti();
+  renderGrid(); renderVal(); renderReview(); renderChi(); renderMine(); renderHist(); renderAnti();
 }
 function renderGrid() {
   const pick = P.sets[0][0], m = S.metric;
@@ -632,8 +709,9 @@ const evRO = new ResizeObserver(() => drawEV()); evRO.observe(evEl);
 
 /* ---------- 互動 ---------- */
 $("strategy").onchange = e => { S.strategy = e.target.value; render(); };
-$("year").onchange = e => { S.year = +e.target.value; S.allRows = false; V = validate(S.year); render(); };
+$("year").onchange = e => { S.year = +e.target.value; S.allRows = false; revPeriod = null; V = validate(S.year); render(); };
 $("metric").onclick = e => { const b = e.target.closest("button"); if (!b) return; S.metric = b.dataset.m; for (const x of $("metric").children) x.setAttribute("aria-pressed", x === b); renderGrid(); };
+$("revSel").onchange = e => { revPeriod = +e.target.value; renderReview(); };
 $("moreRows").onclick = () => { S.allRows = !S.allRows; renderVal(); };
 $("hFilter").oninput = e => { S.filter = e.target.value; renderHist(); };
 const copy = async (text, msg) => { try { await navigator.clipboard.writeText(text); $("copyMsg").textContent = msg; } catch { $("copyMsg").textContent = "無法存取剪貼簿"; } };
