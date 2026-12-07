@@ -132,6 +132,16 @@ details ul{margin:8px 0 0;padding-left:1.2em;color:var(--muted)}
 #evFig{min-height:240px;margin:8px 0 12px}
 @media(max-width:600px){.sets li .why{padding-left:0}}
 .cmpball{display:grid;gap:6px;margin-bottom:10px}
+header button.fetch{background:#fff;color:var(--band);border-color:#fff}
+#fetchBox{margin-top:24px;padding:18px 20px;border:2px solid var(--red);border-radius:16px;background:var(--slip)}
+#fetchBox h2{margin:0 0 6px;font-size:22px}
+#fetchBox .win{color:var(--red);font-weight:900}
+#fetchBox ol{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px}
+#fetchBox li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+#fetchBox li .ball{--s:32px}
+#fetchBox .k{font-weight:700;min-width:3.5em}
+#fetchBox .cmpball .ball{--s:34px}
+@media (max-width:480px){#fetchBox{padding:14px 12px}#fetchBox .balls{gap:4px}}
 .cmpball .ball{--s:38px}
 .reasons{margin:0;padding-left:1.2em;display:grid;gap:8px}
 .reasons li{max-width:62ch}
@@ -147,7 +157,7 @@ footer{border-top:1px solid var(--line);padding-block:20px 40px;color:var(--mute
 <body>
 <header><div class="wrap">
   <div><h1>威力彩號碼分析</h1><p id="meta">載入資料中…</p></div>
-  <div class="row"><button id="install" hidden>安裝成桌面 App</button></div>
+  <div class="row"><button id="fetchBtn" class="fetch">抓最新開獎並對獎</button><button id="install" hidden>安裝成桌面 App</button></div>
 </div></header>
 <div id="iosTip" class="ios" hidden><div class="wrap">
   <img id="iosIcon" alt="威力彩 App 圖示" width="72" height="72">
@@ -156,6 +166,7 @@ footer{border-top:1px solid var(--line);padding-block:20px 40px;color:var(--mute
 </div></div>
 
 <main class="wrap">
+<section id="fetchBox" hidden aria-live="polite"></section>
 <section class="top" aria-label="下一期預測">
   <div class="ticket">
     <div class="label" id="nextLabel">下一期預測</div>
@@ -320,7 +331,7 @@ const STRATS = {
 const AUTO = "自動（逐期修正）";
 const BASE = JSON.parse($("draws").textContent).map(r => ({period: r[0], date: r[1], zone1: r[2], zone2: r[3], mine: false}));
 const S = {strategy: AUTO, metric: "score", year: null, allRows: false, filter: ""};
-let mine = [], draws = [], V = null, P = null;
+let mine = [], fetched = [], draws = [], V = null, P = null;
 
 /* ---------- 特徵與策略（與 predict.py 相同） ---------- */
 const nums = (d, k) => k === "zone1" ? d.zone1 : [d.zone2];
@@ -501,6 +512,7 @@ function nextDraw(last) {
 /* ---------- 畫面 ---------- */
 function recompute() {
   const map = new Map(BASE.map(d => [d.period, d]));
+  for (const d of fetched) if (!map.has(d.period)) map.set(d.period, d);
   for (const d of mine) map.set(d.period, d);
   draws = [...map.values()].sort((a, b) => a.period - b.period);
   const years = [...new Set(draws.map(d => Math.floor(d.period / 1000)))].filter(y => draws.findIndex(d => Math.floor(d.period / 1000) === y) >= 100).sort((a, b) => b - a);
@@ -774,6 +786,47 @@ async function connect() {
   }, () => { clearTimeout(timer); col = null; $("storeNote").textContent = "（雲端無法使用，改存在這台裝置。）"; loadLocal(); recompute(); });
 }
 
+/* ---------- 抓最新開獎並對獎（號碼來源：自動排程從中央社新聞更新的 draws.json） ---------- */
+const LSF = "superlotto-fetched";
+function loadFetched() { try { fetched = (JSON.parse(localStorage.getItem(LSF) || "[]")).filter(valid).filter(d => !BASE.some(b => b.period === d.period)); } catch { fetched = []; } }
+const prizeOf = (z1, z2, d) => { const a = z1.filter(x => d.zone1.includes(x)).length, b = +(z2 === d.zone2); return {a, b, prize: PRIZES[a + "," + b] || ""}; };
+async function fetchLatest() {
+  const box = $("fetchBox"), btn = $("fetchBtn");
+  box.hidden = false; btn.disabled = true; box.innerHTML = "<p>抓取最新開獎號碼中…</p>";
+  const before = {sets: P.sets.map(s => [s[0].slice(), s[1]]), next: nextDraw(draws[draws.length - 1]), strat: $("stratNote").textContent};
+  let rows;
+  try {
+    const r = await fetch((PWA ? "draws.json" : APP_URL + "draws.json") + "?t=" + Date.now(), {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status);
+    rows = (await r.json()).draws;
+  } catch (e) {
+    box.innerHTML = `<h2>抓不到最新號碼</h2><p>${PWA ? "請確認網路連線後再試一次。" : `這個版本可能無法連到網路，請改用 <a href="${APP_URL}">iPhone 主畫面版</a>。`}也可以在下方「新增最新開獎」手動輸入。</p>`;
+    btn.disabled = false; return;
+  }
+  const have = new Set(draws.map(d => d.period));
+  const add = rows.map(r => ({period: r[0], date: r[1], zone1: r[2], zone2: r[3], mine: false})).filter(valid).filter(d => !have.has(d.period));
+  if (add.length) { fetched = fetched.concat(add); try { localStorage.setItem(LSF, JSON.stringify(fetched)); } catch {} }
+  const target = draws.concat(add).find(d => d.period === before.next.period);
+  if (add.length) { revPeriod = target ? target.period : null; recompute(); resetForm(); }
+  btn.disabled = false;
+  if (!target) {
+    const last = draws[draws.length - 1];
+    box.innerHTML = `<h2>還沒有第 ${before.next.period} 期的號碼</h2><p>目前最新是第 ${last.period} 期（${last.date}）。開獎後要等中央社報導、自動排程更新（開獎當晚約 22:30 之後），再按一次就會自動對獎。${add.length ? `這次另外補進了 ${add.length} 期。` : ""}</p>`;
+    return;
+  }
+  const res = before.sets.map(s => ({s, ...prizeOf(s[0], s[1], target)}));
+  const won = res.filter(x => x.prize), main = res[0];
+  const td = parseDay(target.date);
+  box.innerHTML = `<h2>第 ${target.period} 期（${td.getMonth() + 1}/${td.getDate()} 週${WD[td.getDay()]}）開獎結果</h2>
+    <div class="cmpball"><div class="balls">${target.zone1.map(n => ball(n)).join("")}<span class="plus">＋</span>${ball(target.zone2, "b")}</div></div>
+    <p style="font-size:18px;margin:6px 0">${main.prize ? `<span class="win">預測第 1 組中了${main.prize}！</span>` : `預測第 1 組中 <b>${main.a}</b> 碼${main.b ? "＋第二區" : ""}，沒有中獎。`}${won.length ? `　5 組裡有 <b>${won.length}</b> 組中獎。` : "　5 組都沒有中獎。"}</p>
+    <ol>${res.map((x, i) => `<li><span class="k">第${i + 1}組</span><span class="balls">${x.s[0].map(n => ball(n, target.zone1.includes(n) ? "" : "off")).join("")}<span class="plus">＋</span>${ball(x.s[1], x.b ? "b" : "off")}</span><span>中 ${x.a} 碼${x.b ? "＋第二區" : ""}${x.prize ? `　<span class="win">${x.prize}</span>` : ""}</span></li>`).join("")}</ol>
+    <p class="note">對獎用的是開獎前畫面上的預測（${before.strat.replace(/。$/, "")}）。沒中的原因和修正後的下一期預測，在下方「開獎檢討」。</p>
+    <button id="toReview" class="primary">看開獎檢討與新預測</button>`;
+  $("toReview").onclick = () => document.querySelector('[aria-labelledby="revTitle"]').scrollIntoView({behavior: "smooth"});
+}
+$("fetchBtn").onclick = fetchLatest;
+
 /* ---------- 桌面 App ---------- */
 function drawIcon(S = 256, inset = 1) {
   const c = document.createElement("canvas"); c.width = c.height = S;
@@ -854,7 +907,7 @@ try { const sv = JSON.parse(localStorage.getItem("superlotto-ev") || "null"); if
 for (const id of ["evJ", "evSales", "evS2", "evTax"]) $(id).addEventListener("input", renderEV);
 $("evTax").addEventListener("change", renderEV);
 
-loadLocal(); recompute(); resetForm(); renderEV(); connect(); desktopSetup();
+loadLocal(); loadFetched(); recompute(); resetForm(); renderEV(); connect(); desktopSetup();
 if (PWA && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 </script>
