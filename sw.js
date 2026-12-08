@@ -1,5 +1,5 @@
-// 離線快取：頁面採「網路優先」，拿不到才用快取；版本 dde1b71bc9
-const CACHE = "superlotto-dde1b71bc9";
+// 離線快取：頁面採「網路優先」，拿不到才用快取；版本 f3fc1533d2
+const CACHE = "superlotto-f3fc1533d2";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
