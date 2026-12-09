@@ -205,8 +205,9 @@ footer{border-top:1px solid var(--line);padding-block:20px 40px;color:var(--mute
   </div>
   <div class="two">
     <div>
-      <div class="cmpball"><span class="note" id="revPredLab">開獎前預測</span><div class="balls" id="revPred"></div></div>
       <div class="cmpball"><span class="note">實際開出</span><div class="balls" id="revAct"></div></div>
+      <div class="cmpball"><span class="note" id="revPredLab">第 1 組 模型</span><div class="balls" id="revPred"></div></div>
+      <div class="cmpball" id="revColdBox"><span class="note" id="revColdLab">第 2 組 冷門</span><div class="balls" id="revCold"></div></div>
       <p id="revHit" style="font-size:18px;margin:12px 0 4px"></p>
       <h3 style="margin:16px 0 6px">沒中的可能原因</h3>
       <ul class="reasons" id="revWhy"></ul>
@@ -414,12 +415,16 @@ function renderReview() {
   if (!rows.some(r => r.d.period === revPeriod)) revPeriod = rows[rows.length - 1].d.period;
   $("revSel").innerHTML = [...rows].reverse().map(r => `<option value="${r.d.period}" ${r.d.period === revPeriod ? "selected" : ""}>${r.d.period}（${r.d.date.slice(5).replace("-", "/")}）</option>`).join("");
   const i = rows.findIndex(r => r.d.period === revPeriod), r = rows[i], d = r.d, isLast = i === rows.length - 1;
-  $("revTitle").textContent = `第 ${d.period} 期開獎檢討：中 ${r.h1} 碼${r.h2 ? `＋${Z2HIT}` : ""}${r.prize ? `（${r.prize}）` : ""}`;
-  $("revPredLab").textContent = `開獎前預測（採用：${r.use}）`;
+  const hs = (a, b, pz) => `中 ${a} 碼${b ? `＋${Z2HIT}` : ""}${pz ? `（${pz}）` : ""}`, c = r.cold;
+  $("revTitle").textContent = `第 ${d.period} 期開獎檢討：模型 ${hs(r.h1, r.h2, r.prize)}${c ? `；冷門 ${hs(c[2], c[3], c[4])}` : ""}`;
+  $("revPredLab").textContent = `第 1 組 模型（開獎前採用：${r.use}）｜${hs(r.h1, r.h2, r.prize)}`;
+  $("revColdBox").hidden = !c;
+  if (c) { $("revColdLab").textContent = `第 2 組 冷門（開獎前最冷門的組合）｜${hs(c[2], c[3], c[4])}`; $("revCold").innerHTML = c[0].map(n => ball(n, pc(n, d))).join("") + predTail(c[1], d); }
   $("revPred").innerHTML = r.p.z1.map(n => ball(n, pc(n, d))).join("") + predTail(r.p.z2, d);
   $("revAct").innerHTML = d.zone1.map(n => ball(n)).join("") + drawTail(d);
   const p = pAtLeast(r.h1);
-  $("revHit").innerHTML = `中 <b>${r.h1}</b> 碼${HAS2 ? (r.h2 ? "，第二區也中" : "，第二區沒中") : (r.h2 ? "，特別號也在預測裡" : "")}。隨機選號平均每期中 ${EXP.toFixed(2)} 碼，中 ${r.h1} 碼以上的機率約 ${(p * 100).toFixed(1)}%。`;
+  const won = [r.prize && `模型組${r.prize}`, c && c[4] && `冷門組${c[4]}`].filter(Boolean);
+  $("revHit").innerHTML = `${won.length ? `<span class="win">${won.join("、")}</span>` : (c ? "兩組都沒中獎" : "沒中獎")}。模型組中 <b>${r.h1}</b> 碼${c ? `、冷門組中 <b>${c[2]}</b> 碼` : ""}；隨機選號平均每期中 ${EXP.toFixed(2)} 碼，中 ${Math.max(r.h1, c ? c[2] : 0)} 碼以上的機率約 ${(pAtLeast(Math.max(r.h1, c ? c[2] : 0)) * 100).toFixed(1)}%。`;
   // 原因
   const F = feats(draws.slice(0, r.t), N1, "zone1");
   const info = d.zone1.map((x, j) => ({n: x, rank: r.h.rank[j], gap: F.raw.gap[x], cold: F["遺漏回補"][x], hot: F["近50期頻率"][x]}));
@@ -433,6 +438,8 @@ function renderReview() {
   why.push(`<b>號碼型態：</b>本期開出熱號 ${hot.length} 個${hot.length ? `（${hot.map(x => pad(x.n)).join("、")}）` : ""}、冷號 ${cold.length} 個${cold.length ? `（${cold.map(x => `${pad(x.n)} 遺漏 ${x.gap} 期`).join("、")}）` : ""}、一般號 ${norm} 個。`);
   why.push(`<b>分數排名：</b>開出的 6 個號碼在「${r.use}」的分數排名分別是第 ${info.map(x => x.rank).join("、")} 名，平均第 ${avgRank.toFixed(1)} 名（完全隨機約第 ${((N1 + 1) / 2).toFixed(1)} 名）。${avgRank < (N1 + 1) / 2 - 4.5 ? "分數稍微抓到方向。" : avgRank > (N1 + 1) / 2 + 4.5 ? "開出的多是分數偏低的號碼，模型方向相反。" : "分數和開獎結果幾乎無關。"}`);
   if (rep.length || cons) why.push(`<b>特殊組合：</b>${rep.length ? `有 ${rep.length} 個號碼（${rep.map(pad).join("、")}）和上一期重複。` : ""}${cons ? `出現 ${cons} 組連號。` : ""}這類組合多數模型不會優先挑選。`);
+  if (c) { const cb = c[0].filter(x => x <= 31).length, ab = d.zone1.filter(x => x <= 31).length;
+    why.push(`<b>冷門組：</b>冷門組刻意少選生日號（1–31），這期選了 ${cb} 個；實際開出 ${ab} 個 1–31 的號碼，冷門組中 ${c[2]} 碼。號碼冷不冷門不影響開出機率，冷門組的好處只在中獎時較少人分獎金。`); }
   if (best) why.push(`<b>排行前幾名本期表現：</b>最好的是「${best[0]}」中 ${best[3]} 碼${best[4] ? `＋${Z2HIT}` : ""}${best[5] ? `（${best[5]}）` : ""}${best[0] === r.use ? "，正好是本期採用的模型。" : `；本期採用的「${r.use}」中 ${r.h1} 碼。`}`);
   $("revWhy").innerHTML = why.map(t => `<li>${t}</li>`).join("");
   // 修正
